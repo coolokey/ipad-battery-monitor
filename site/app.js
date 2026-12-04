@@ -6,7 +6,7 @@
   const REFRESH_MS = 5 * 60 * 1000;
   // 每 30 分鐘抓一次；保留排程與發布延遲空間，超過 70 分鐘才提醒「可能延遲」
   const STALE_DATA_MIN = 70;
-  const APP_VERSION = '1.4.7'; // 改版時同步改 sw.js、version.json、index.html 的 ?v=
+  const APP_VERSION = '1.4.8'; // 改版時同步改 sw.js、version.json、index.html 的 ?v=
   const FLAG = {
     critical: { t: '電量危險', c: 'var(--crit)' },
     low: { t: '電量偏低', c: 'var(--low)' },
@@ -58,9 +58,9 @@
   const batt = (d, c = color(d)) => `<span class="batt" style="--c:${c};--p:${d.battery ?? 0}"><span>${d.battery ?? '?'}%</span></span>`;
   const tags = (d) => d.flags.filter((f) => FLAG[f]).map((f) => `<span class="tag" style="--t:${FLAG[f].c}">${FLAG[f].t}</span>`).join('');
 
-  function toast(msg) {
+  function toast(msg, ms = 3500) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200);
+    clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), ms);
   }
 
   async function fetchData() {
@@ -247,17 +247,53 @@
   $('#hideDone').checked = pref.hideDone;
   $('#showTeacher').addEventListener('change', (e) => { pref.showTeacher = e.target.checked; save(PREF_KEY, pref); renderTodo(); });
   $('#hideDone').addEventListener('change', (e) => { pref.hideDone = e.target.checked; save(PREF_KEY, pref); renderTodo(); });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
   $('#reload').addEventListener('click', async () => {
     const btn = $('#reload');
     if (btn.disabled) return;
     const prevTime = data?.generatedAt;
     btn.disabled = true;
-    btn.textContent = '↻ 讀取中…';
     try {
+      const triggerUrl = data?.triggerUrl;
+      if (triggerUrl) {
+        btn.textContent = '↻ 觸發更新中…';
+        try {
+          const sep = triggerUrl.includes('?') ? '&' : '?';
+          const res = await fetch(`${triggerUrl}${sep}t=${Date.now()}`, { cache: 'no-store' });
+          const body = await res.json();
+          if (!res.ok || body.ok === false) {
+            toast(body.message || '觸發更新失敗，請稍後再試');
+            return;
+          }
+          if (body.status === 'cooldown') {
+            toast(`剛剛已觸發過更新（請再等約 ${body.waitSec || 60} 秒）`, 4000);
+            await fetchData();
+            return;
+          }
+          toast('已通知後台向 Jamf 抓取最新電量，約 40 秒後自動更新…', 5000);
+          btn.textContent = '↻ 向 Jamf 抓取中…';
+          for (let i = 0; i < 18; i++) {
+            await sleep(5000);
+            const ok = await fetchData();
+            if (ok && data?.generatedAt && data.generatedAt !== prevTime) {
+              toast(`✅ 已更新至最新電量（${when(data.generatedAt)}）`, 4000);
+              return;
+            }
+          }
+          toast('後台仍在更新中，請稍後再按一次重新整理', 4000);
+        } catch {
+          toast('無法連線到即時觸發服務，已重新讀取目前快照');
+          await fetchData();
+        }
+        return;
+      }
+
+      btn.textContent = '↻ 讀取中…';
       const ok = await fetchData();
       if (!ok) toast('讀取失敗，請稍後再試');
       else if (data?.generatedAt && data.generatedAt !== prevTime) toast(`已更新至最新資料（${when(data.generatedAt)}）`);
-      else toast(`目前已是最新快照（${when(data?.generatedAt)}）；後台依排程定期從 Jamf 抓取`);
+      else toast(`目前已是最新快照（${when(data?.generatedAt)}）；尚未設定即時觸發端點`);
     } finally {
       btn.disabled = false;
       btn.textContent = '↻ 重新整理';

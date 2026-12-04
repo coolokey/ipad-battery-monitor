@@ -376,6 +376,7 @@ def main():
     devices = build(devs, prev, now)
     data = {
         "generatedAt": iso(now),
+        "triggerUrl": CFG.get("triggerUrl", ""),
         "school": CFG.get("school", {}),
         "thresholds": {"low": LOW, "critical": CRITICAL, "nightFull": NIGHT_FULL, "staleHours": STALE_HOURS,
                        "nightStart": "%02d:%02d" % NIGHT_START, "nightEnd": "%02d:%02d" % NIGHT_END},
